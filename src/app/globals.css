@@ -3,33 +3,39 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-canvas: #f8f9fb;
+  --bg-canvas: #f7f8fa;
   --bg-surface: #ffffff;
-  --bg-elevated: #f1f3f5;
-  --bg-inset: #f4f5f7;
+  --bg-elevated: #f1f3f6;
+  --bg-inset: #f4f5f8;
   --bg-output: #ffffff;
-  --border-subtle: #e4e4e7;
-  --border-strong: #d4d4d8;
+  --border-subtle: #e2e4ea;
+  --border-strong: #cfd4de;
   --text-primary: #09090b;
   --text-secondary: #3f3f46;
-  --text-muted: #71717a;
-  --ambient-glow: radial-gradient(ellipse 75% 45% at 50% -10%, rgba(16, 185, 129, 0.08), transparent 70%);
-  --workbench-shadow: 0 20px 60px -24px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.05);
+  --text-muted: #6e717c;
+  --grid-line: rgba(15, 23, 42, 0.045);
+  --ambient-glow:
+    radial-gradient(ellipse 80% 50% at 50% -15%, rgba(16, 185, 129, 0.14), transparent 65%),
+    radial-gradient(ellipse 50% 35% at 85% 5%, rgba(56, 189, 248, 0.08), transparent 60%);
+  --workbench-shadow: 0 24px 70px -24px rgba(15, 23, 42, 0.15), 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .dark {
-  --bg-canvas: #09090b;
-  --bg-surface: #101014;
-  --bg-elevated: #18181d;
-  --bg-inset: #0b0b0e;
-  --bg-output: #121217;
-  --border-subtle: #232329;
-  --border-strong: #34343d;
+  --bg-canvas: #07070a;
+  --bg-surface: #0f1014;
+  --bg-elevated: #17181f;
+  --bg-inset: #0a0b0e;
+  --bg-output: #111218;
+  --border-subtle: #23252f;
+  --border-strong: #353846;
   --text-primary: #fafafa;
   --text-secondary: #d4d4d8;
-  --text-muted: #9494a0;
-  --ambient-glow: radial-gradient(ellipse 75% 45% at 50% -10%, rgba(16, 185, 129, 0.13), transparent 70%);
-  --workbench-shadow: 0 28px 90px -28px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --text-muted: #9396a3;
+  --grid-line: rgba(255, 255, 255, 0.035);
+  --ambient-glow:
+    radial-gradient(ellipse 80% 50% at 50% -15%, rgba(16, 185, 129, 0.18), transparent 65%),
+    radial-gradient(ellipse 50% 35% at 85% 5%, rgba(56, 189, 248, 0.1), transparent 60%);
+  --workbench-shadow: 0 32px 100px -28px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.03);
 }
 
 @theme inline {
@@ -46,20 +52,48 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-.ambient-backdrop {
-  background-image: var(--ambient-glow);
-  background-repeat: no-repeat;
+.hero-grid-bg {
+  background-image:
+    var(--ambient-glow),
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 100% 100%, 36px 36px, 36px 36px;
+  background-position: 0 0, center top, center top;
 }
 
 .workbench-frame {
   box-shadow: var(--workbench-shadow);
 }
 
+/* Cursor-tracking radial spotlight card */
+.spotlight-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 280ms ease;
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(16, 185, 129, 0.11),
+    transparent 60%
+  );
+}
+
+.spotlight-card:hover::before {
+  opacity: 1;
+}
+
 /* Smooth CSS Grid Accordion */
 .accordion-content {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
   opacity: 0;
 }
 
@@ -72,13 +106,24 @@ body {
   overflow: hidden;
 }
 
-/* Micro-animations */
+/* Keyframes */
 @keyframes fadeIn {
   from {
     opacity: 0;
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -96,7 +141,7 @@ body {
 @keyframes toastSlideUp {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.98);
+    transform: translateY(12px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -106,61 +151,126 @@ body {
 
 @keyframes tokenPop {
   from {
-    opacity: 0.35;
-    transform: scale(0.97);
+    opacity: 0.25;
+    transform: translateY(2px) scale(0.95);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes shimmerSlide {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes scanSweep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(350%);
+    opacity: 0;
+  }
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
   }
 }
 
 .animate-fade-in {
-  animation: fadeIn 180ms ease-out both;
+  animation: fadeIn 200ms ease-out both;
+}
+
+.animate-fade-up {
+  animation: fadeUp 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-drawer-in {
-  animation: drawerSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: drawerSlideIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-toast-in {
-  animation: toastSlideUp 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: toastSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-token-in {
-  animation: tokenPop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: tokenPop 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-float-slow {
+  animation: floatSlow 3.6s ease-in-out infinite;
+}
+
+.animate-shimmer-pill {
+  background-size: 200% 100%;
+  animation: shimmerSlide 6s linear infinite;
+}
+
+.animate-scan-sweep {
+  animation: scanSweep 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .accordion-content,
   .animate-fade-in,
+  .animate-fade-up,
   .animate-drawer-in,
   .animate-toast-in,
-  .animate-token-in {
+  .animate-token-in,
+  .animate-float-slow,
+  .animate-shimmer-pill,
+  .animate-scan-sweep {
     animation: none !important;
     transition: none !important;
   }
 }
 
-/* Precision thin scrollbars */
+/* Clearly visible, refined scrollbars for both vertical and horizontal overflow */
+.precision-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 150, 163, 0.48) rgba(148, 150, 163, 0.08);
+}
+
 .precision-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 11px;
+  height: 11px;
 }
 
 .precision-scroll::-webkit-scrollbar-track {
-  background: transparent;
+  background: rgba(120, 124, 140, 0.08);
+  border-radius: 9999px;
 }
 
 .precision-scroll::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.22);
+  background: rgba(148, 150, 163, 0.42);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  transition: background-color 150ms ease;
+}
+
+.precision-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.65);
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
-.precision-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.4);
-  border: 2px solid transparent;
-  background-clip: content-box;
+.precision-scroll::-webkit-scrollbar-corner {
+  background: transparent;
 }

@@ -67,6 +67,12 @@ const FAQS = [
   },
 ];
 
+function handleSpotlightMove(e: React.MouseEvent<HTMLDivElement>) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+  e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+}
+
 export function TrustSection() {
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
 
@@ -89,26 +95,27 @@ export function TrustSection() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
-            <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
+            <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 transition-colors hover:border-[var(--border-strong)]">
               <strong className="text-[var(--text-primary)]">⌘/Ctrl+⇧+C</strong> Copy
             </span>
-            <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
+            <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 transition-colors hover:border-[var(--border-strong)]">
               <strong className="text-[var(--text-primary)]">⌘/Ctrl+K</strong> Clear
             </span>
-            <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1">
+            <span className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 transition-colors hover:border-[var(--border-strong)]">
               <strong className="text-[var(--text-primary)]">⌘/Ctrl+B</strong> Rules
             </span>
           </div>
         </div>
 
-        {/* Supported Patterns Grid */}
+        {/* Supported Patterns Grid with Spotlight Hover */}
         <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
           {PATTERN_GROUPS.map((group) => {
             const style = CATEGORY_STYLES[group.category];
             return (
               <div
                 key={group.category}
-                className="group rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--border-strong)]"
+                onMouseMove={handleSpotlightMove}
+                className="spotlight-card group rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-200 hover:-translate-y-1 hover:border-[var(--border-strong)] hover:shadow-lg"
               >
                 <div className="flex items-center gap-2.5">
                   <span className={`h-2.5 w-2.5 rounded-full ${style.glowDotClass}`} />
@@ -127,9 +134,12 @@ export function TrustSection() {
           })}
         </div>
 
-        {/* 3 Core Architectural Pillars */}
+        {/* 3 Core Architectural Pillars with Spotlight Hover */}
         <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div
+            onMouseMove={handleSpotlightMove}
+            className="spotlight-card rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-200 hover:-translate-y-1 hover:border-emerald-500/35 hover:shadow-lg"
+          >
             <span className="font-mono text-[11px] font-semibold text-emerald-500">
               01 · PRIORITY OVERLAP ENGINE
             </span>
@@ -146,7 +156,10 @@ export function TrustSection() {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div
+            onMouseMove={handleSpotlightMove}
+            className="spotlight-card rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-200 hover:-translate-y-1 hover:border-emerald-500/35 hover:shadow-lg"
+          >
             <span className="font-mono text-[11px] font-semibold text-emerald-500">
               02 · JSON-AWARE SERIALIZATION
             </span>
@@ -159,7 +172,10 @@ export function TrustSection() {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div
+            onMouseMove={handleSpotlightMove}
+            className="spotlight-card rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition-all duration-200 hover:-translate-y-1 hover:border-emerald-500/35 hover:shadow-lg"
+          >
             <span className="font-mono text-[11px] font-semibold text-emerald-500">
               03 · REVERSIBLE LOCAL RESTORE
             </span>

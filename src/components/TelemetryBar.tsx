@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Zap } from 'lucide-react';
 import type { RedactionMode, SanitizeStats } from '@/lib/sanitizer/types';
 import { CATEGORY_STYLES } from './categoryTheme';
@@ -32,6 +33,42 @@ const MODES: Array<{ id: RedactionMode; label: string; hint: string }> = [
   },
 ];
 
+function useAnimatedCount(target: number, durationMs = 240): number {
+  const [display, setDisplay] = useState(target);
+  const currentRef = useRef(target);
+
+  useEffect(() => {
+    const startVal = currentRef.current;
+    if (startVal === target) {
+      return;
+    }
+    if (target === 0) {
+      currentRef.current = 0;
+      setDisplay(0);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = Math.round(startVal + (target - startVal) * eased);
+      currentRef.current = next;
+      setDisplay(next);
+      if (progress < 1) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [target, durationMs]);
+
+  return display;
+}
+
 export function TelemetryBar({
   stats,
   mode,
@@ -41,6 +78,7 @@ export function TelemetryBar({
   onCopy,
   onDownload,
 }: TelemetryBarProps) {
+  const animatedTotal = useAnimatedCount(stats.totalRedactions);
   const activeIdx = Math.max(
     0,
     MODES.findIndex((m) => m.id === mode)
@@ -52,9 +90,9 @@ export function TelemetryBar({
       {/* Left: Live Telemetry Pills */}
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium tabular-nums transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium tabular-nums transition-all duration-200 ${
             stats.totalRedactions > 0
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 shadow-[0_0_16px_-6px_rgba(16,185,129,0.7)] dark:text-emerald-300'
               : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]'
           }`}
         >
@@ -64,8 +102,7 @@ export function TelemetryBar({
             }`}
           />
           <span>
-            {stats.totalRedactions}{' '}
-            {stats.totalRedactions === 1 ? 'Redaction' : 'Redactions'}
+            {animatedTotal} {animatedTotal === 1 ? 'Redaction' : 'Redactions'}
           </span>
         </span>
 
@@ -74,10 +111,10 @@ export function TelemetryBar({
             {topRules.map((item) => (
               <span
                 key={item.ruleId}
-                className="animate-fade-in inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                className="animate-fade-in inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)]"
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${CATEGORY_STYLES[item.category].dotClass}`}
+                  className={`h-1.5 w-1.5 rounded-full ${CATEGORY_STYLES[item.category].glowDotClass}`}
                 />
                 <span className="tabular-nums">
                   {item.count} {item.tokenLabel}
@@ -108,7 +145,7 @@ export function TelemetryBar({
       >
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-lg bg-[var(--bg-surface)] shadow-xs ring-1 ring-[var(--border-subtle)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-lg bg-[var(--bg-surface)] shadow-sm ring-1 ring-[var(--border-subtle)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{ transform: `translateX(${activeIdx * 100}%)` }}
         />
         {MODES.map((m) => {
@@ -139,7 +176,7 @@ export function TelemetryBar({
           type="button"
           onClick={onDownload}
           disabled={!hasOutput}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition-all duration-150 hover:border-[var(--border-strong)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition-all duration-150 hover:-translate-y-px hover:border-[var(--border-strong)] active:scale-95 disabled:pointer-events-none disabled:opacity-40"
         >
           <Download className="h-3.5 w-3.5" />
           <span>Download</span>
@@ -150,10 +187,12 @@ export function TelemetryBar({
           onClick={onCopy}
           disabled={!hasOutput}
           title="Copy sanitized output (Ctrl/Cmd + Shift + C)"
-          className={`inline-flex h-8 min-w-[128px] items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-all duration-200 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`inline-flex h-8 min-w-[128px] items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-all duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-40 ${
             copied
-              ? 'bg-emerald-600 text-white shadow-[0_0_20px_-4px_rgba(16,185,129,0.75)]'
-              : 'bg-[var(--text-primary)] text-[var(--bg-canvas)] hover:opacity-90'
+              ? 'bg-emerald-600 text-white shadow-[0_0_24px_-4px_rgba(16,185,129,0.85)]'
+              : hasOutput
+                ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-[0_6px_20px_-6px_rgba(16,185,129,0.45)] hover:-translate-y-px hover:opacity-95'
+                : 'bg-[var(--text-primary)] text-[var(--bg-canvas)]'
           }`}
         >
           {copied ? (

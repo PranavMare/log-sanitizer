@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   Loader2,
   ShieldCheck,
   Sparkles,
+  WrapText,
 } from 'lucide-react';
 import { SAMPLE_PRESETS } from '@/lib/sanitizer/presets';
 import type {
@@ -25,6 +26,7 @@ export const ALLOWED_EXTENSIONS = ['.log', '.txt', '.json', '.csv', '.env', '.xm
 export const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 const HIGHLIGHT_CHAR_LIMIT = 200_000;
 const HIGHLIGHT_SEGMENT_LIMIT = 4500;
+const WRAP_MIRROR_LINE_LIMIT = 1200;
 
 interface SplitEditorProps {
   input: string;
@@ -41,6 +43,7 @@ interface SplitEditorProps {
   isProcessing: boolean;
   progressLabel: string | null;
   mobilePane: 'input' | 'output';
+  onTokenClick?: (tokenText: string) => void;
 }
 
 const PRESET_TAGS: Record<string, string[]> = {
@@ -59,14 +62,21 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function countLines(text: string): number {
-  if (!text) {
-    return 1;
-  }
-  let lines = 1;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10) {
-      lines++;
+function splitSegmentsByLine(segments: OutputSegment[]): OutputSegment[][] {
+  const lines: OutputSegment[][] = [[]];
+  for (const seg of segments) {
+    if (!seg.text.includes('\n')) {
+      lines[lines.length - 1].push(seg);
+      continue;
+    }
+    const parts = seg.text.split('\n');
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0) {
+        lines.push([]);
+      }
+      if (parts[i].length > 0) {
+        lines[lines.length - 1].push({ ...seg, text: parts[i] });
+      }
     }
   }
   return lines;
@@ -87,37 +97,94 @@ export function SplitEditor({
   isProcessing,
   progressLabel,
   mobilePane,
+  onTokenClick,
 }: SplitEditorProps) {
   const [outputView, setOutputView] = useState<'highlighted' | 'raw'>('highlighted');
+  const [wordWrap, setWordWrap] = useState(true);
   const [isDragOver, setIsDragOver] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [scanPulseKey, setScanPulseKey] = useState(0);
 
   const [inputScrollTop, setInputScrollTop] = useState(0);
   const [outputScrollTop, setOutputScrollTop] = useState(0);
+  const [inputLineHeights, setInputLineHeights] = useState<number[] | null>(null);
+  const [textareaInnerWidth, setTextareaInnerWidth] = useState(0);
 
   const inputTextareaRef = useRef<HTMLTextAreaElement>(null);
   const inputGutterRef = useRef<HTMLDivElement>(null);
+  const inputMirrorRef = useRef<HTMLDivElement>(null);
   const outputScrollerRef = useRef<HTMLDivElement>(null);
   const outputRawRef = useRef<HTMLTextAreaElement>(null);
   const outputGutterRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollSyncLock = useRef<'input' | 'output' | null>(null);
 
+  const inputLinesArray = useMemo(() => (input ? input.split('\n') : ['']), [input]);
+
   const inputStats = useMemo(() => {
-    const lines = countLines(input);
     const bytes = new Blob([input]).size;
     return {
-      lines,
+      lines: inputLinesArray.length,
       chars: input.length,
       bytes,
     };
-  }, [input]);
+  }, [input, inputLinesArray.length]);
 
-  const outputLines = useMemo(() => countLines(output), [output]);
+  const outputLinesArray = useMemo(() => (output ? output.split('\n') : ['']), [output]);
+  const outputLinesBySegment = useMemo(() => {
+    if (output.length > HIGHLIGHT_CHAR_LIMIT || segments.length > HIGHLIGHT_SEGMENT_LIMIT) {
+      return [];
+    }
+    return splitSegmentsByLine(segments);
+  }, [output.length, segments]);
 
   const isTooLargeToHighlight =
     output.length > HIGHLIGHT_CHAR_LIMIT || segments.length > HIGHLIGHT_SEGMENT_LIMIT;
   const effectiveOutputView = isTooLargeToHighlight ? 'raw' : outputView;
+
+  // Trigger subtle scan-sweep highlight pulse whenever new redactions complete
+  useEffect(() => {
+    if (stats.totalRedactions > 0) {
+      setScanPulseKey((prev) => prev + 1);
+    }
+  }, [output, stats.totalRedactions]);
+
+  // Measure textarea inner width so wrapped line numbers stay pixel-aligned
+  useEffect(() => {
+    const ta = inputTextareaRef.current;
+    if (!ta || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const updateWidth = () => {
+      setTextareaInnerWidth(ta.clientWidth);
+    };
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(ta);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (
+      !wordWrap ||
+      !input ||
+      inputLinesArray.length > WRAP_MIRROR_LINE_LIMIT ||
+      textareaInnerWidth <= 0 ||
+      !inputMirrorRef.current
+    ) {
+      setInputLineHeights(null);
+      return;
+    }
+
+    const mirror = inputMirrorRef.current;
+    mirror.style.width = `${textareaInnerWidth}px`;
+    const heights: number[] = [];
+    for (let i = 0; i < mirror.children.length; i++) {
+      const h = (mirror.children[i] as HTMLElement).getBoundingClientRect().height;
+      heights.push(Math.max(24, Math.round(h)));
+    }
+    setInputLineHeights(heights);
+  }, [wordWrap, input, inputLinesArray, textareaInnerWidth]);
 
   const syncOutputScrollPosition = useCallback((top: number, left: number) => {
     if (outputGutterRef.current) {
@@ -237,6 +304,19 @@ export function SplitEditor({
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2">
+      {/* Hidden mirror for pixel-accurate wrapped textarea line numbers */}
+      {wordWrap && input && inputLinesArray.length <= WRAP_MIRROR_LINE_LIMIT && (
+        <div
+          ref={inputMirrorRef}
+          aria-hidden="true"
+          className="pointer-events-none invisible fixed -z-50 left-[-9999px] top-0 box-border px-3.5 font-mono text-[13px] leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]"
+        >
+          {inputLinesArray.map((line, i) => (
+            <div key={i}>{line || '\u00A0'}</div>
+          ))}
+        </div>
+      )}
+
       {/* LEFT PANE: RAW INPUT */}
       <section
         onDrop={handleDrop}
@@ -247,8 +327,7 @@ export function SplitEditor({
         }`}
         aria-label="Raw Input Pane"
       >
-        {/* Streamlined Pane Header */}
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 px-3.5">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-3.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -261,7 +340,7 @@ export function SplitEditor({
             )}
             {filename && (
               <span
-                className="max-w-[150px] truncate rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+                className="max-w-[140px] truncate rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
                 title={filename}
               >
                 {filename}
@@ -269,14 +348,30 @@ export function SplitEditor({
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
               {inputStats.lines.toLocaleString()} ln · {formatBytes(inputStats.bytes)}
             </span>
+
+            <button
+              type="button"
+              onClick={() => setWordWrap((prev) => !prev)}
+              aria-pressed={wordWrap}
+              title={wordWrap ? 'Disable soft line wrap' : 'Wrap long lines inside pane'}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-all duration-150 active:scale-95 ${
+                wordWrap
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <WrapText className="h-3 w-3" />
+              <span className="hidden sm:inline">Wrap</span>
+            </button>
+
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-all hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] transition-all duration-150 hover:-translate-y-px hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
             >
               <FileUp className="h-3 w-3" />
               <span className="hidden sm:inline">Upload</span>
@@ -297,7 +392,6 @@ export function SplitEditor({
           </div>
         </div>
 
-        {/* File Error Alert */}
         {fileError && (
           <div className="animate-fade-in flex items-center justify-between gap-2 border-b border-rose-500/30 bg-rose-500/10 px-3.5 py-1.5 text-xs text-rose-600 dark:text-rose-300">
             <div className="flex items-center gap-1.5">
@@ -314,12 +408,12 @@ export function SplitEditor({
           </div>
         )}
 
-        {/* Editor Body */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <VirtualizedLineGutter
             ref={inputGutterRef}
             lineCount={inputStats.lines}
             scrollTop={inputScrollTop}
+            lineHeights={inputLineHeights}
           />
 
           <textarea
@@ -334,24 +428,26 @@ export function SplitEditor({
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
-            wrap="off"
+            wrap={wordWrap ? 'soft' : 'off'}
             aria-label="Raw log or JSON input"
             placeholder=""
-            className="precision-scroll h-full w-full flex-1 resize-none bg-transparent px-3.5 py-3 font-mono text-[13px] leading-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/55 focus:outline-none"
+            className={`precision-scroll h-full w-full flex-1 resize-none bg-transparent px-3.5 py-3 font-mono text-[13px] leading-6 text-[var(--text-primary)] focus:outline-none ${
+              wordWrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre overflow-x-auto'
+            }`}
           />
 
-          {/* Refined Empty State Overlay */}
+          {/* Clean Interactive Empty State Card */}
           {!input && !isDragOver && (
             <div
               onClick={() => inputTextareaRef.current?.focus()}
-              className="absolute inset-0 left-12 flex cursor-text items-center justify-center p-4 sm:p-6"
+              className="animate-fade-in absolute inset-0 left-11 flex cursor-text items-center justify-center p-4 sm:p-6"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-md cursor-default rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-5 shadow-lg backdrop-blur-sm transition-all"
+                className="w-full max-w-md cursor-default rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-5 shadow-xl backdrop-blur-sm transition-all duration-200 hover:border-emerald-500/40"
               >
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-500">
+                  <div className="animate-float-slow flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/12 text-emerald-500 shadow-[0_0_20px_-6px_rgba(16,185,129,0.6)]">
                     <FileCode2 className="h-5 w-5" />
                   </div>
                   <div>
@@ -366,7 +462,7 @@ export function SplitEditor({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-all hover:border-emerald-500/50 active:scale-95"
+                    className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-all duration-150 hover:-translate-y-px hover:border-emerald-500/50 active:scale-95"
                   >
                     <FileUp className="h-3.5 w-3.5 text-emerald-500" />
                     <span>Browse</span>
@@ -384,7 +480,7 @@ export function SplitEditor({
                         key={preset.id}
                         type="button"
                         onClick={() => onSelectPreset(preset.id)}
-                        className="group flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-2 text-left transition-all duration-150 hover:-translate-y-px hover:border-emerald-500/40 hover:bg-[var(--bg-elevated)]"
+                        className="group flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 px-3 py-2 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-500/45 hover:bg-[var(--bg-elevated)] hover:shadow-[0_6px_20px_-10px_rgba(16,185,129,0.5)] active:scale-[0.99]"
                       >
                         <div className="min-w-0">
                           <span className="block text-xs font-semibold text-[var(--text-primary)]">
@@ -401,7 +497,7 @@ export function SplitEditor({
                             ))}
                           </span>
                         </div>
-                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-emerald-500" />
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform duration-200 group-hover:translate-x-1 group-hover:text-emerald-500" />
                       </button>
                     ))}
                   </div>
@@ -410,10 +506,9 @@ export function SplitEditor({
             </div>
           )}
 
-          {/* Drag Over Highlight Overlay */}
           {isDragOver && (
-            <div className="animate-fade-in pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-emerald-500 bg-emerald-500/10 backdrop-blur-[2px]">
-              <div className="rounded-xl border border-emerald-500/35 bg-[var(--bg-surface)] px-5 py-3 text-center shadow-lg">
+            <div className="animate-fade-in pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-emerald-500 bg-emerald-500/12 backdrop-blur-[2px]">
+              <div className="rounded-xl border border-emerald-500/40 bg-[var(--bg-surface)] px-5 py-3 text-center shadow-lg">
                 <p className="text-sm font-semibold text-emerald-500">
                   Drop file to scrub locally
                 </p>
@@ -433,13 +528,21 @@ export function SplitEditor({
         }`}
         aria-label="Sanitized Output Pane"
       >
-        {/* Streamlined Pane Header */}
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3.5">
+        <div className="relative flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3.5">
+          {/* Subtle animated scanline sweep when sanitization completes */}
+          {scanPulseKey > 0 && (
+            <span
+              key={scanPulseKey}
+              aria-hidden="true"
+              className="animate-scan-sweep pointer-events-none absolute bottom-0 left-0 h-[1.5px] w-1/3 bg-gradient-to-r from-transparent via-emerald-400 to-transparent"
+            />
+          )}
+
           <div className="flex min-w-0 items-center gap-2">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
+              className={`h-1.5 w-1.5 rounded-full transition-all duration-300 ${
                 stats.totalRedactions > 0
-                  ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]'
+                  ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.8)]'
                   : 'bg-zinc-400'
               }`}
             />
@@ -523,7 +626,6 @@ export function SplitEditor({
           </div>
         </div>
 
-        {/* Warnings / Large Payload Banner */}
         {(warnings.length > 0 || isTooLargeToHighlight) && (
           <div className="animate-fade-in flex flex-wrap items-center gap-2 border-b border-amber-500/25 bg-amber-500/8 px-3.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
             {isTooLargeToHighlight && (
@@ -541,58 +643,117 @@ export function SplitEditor({
           </div>
         )}
 
-        {/* Output Body */}
+        {/* Output Content */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <VirtualizedLineGutter
-            ref={outputGutterRef}
-            lineCount={outputLines}
-            scrollTop={outputScrollTop}
-          />
-
           {effectiveOutputView === 'highlighted' ? (
-            <div
-              ref={outputScrollerRef}
-              onScroll={(e) => handleOutputScroll(e.currentTarget)}
-              className="precision-scroll h-full w-full flex-1 overflow-auto px-3.5 py-3 font-mono text-[13px] leading-6 text-[var(--text-primary)]"
-            >
-              {output ? (
-                <pre className="m-0 whitespace-pre font-mono text-[13px] leading-6">
-                  {segments.map((seg, idx) => {
-                    if (seg.type === 'text') {
-                      return seg.text;
-                    }
-                    const style = CATEGORY_STYLES[seg.category];
-                    return (
+            wordWrap && output ? (
+              /* Wrapped line-by-line renderer: zero horizontal overflow + 100% aligned line numbers */
+              <div
+                ref={outputScrollerRef}
+                onScroll={(e) => handleOutputScroll(e.currentTarget)}
+                className="precision-scroll h-full w-full flex-1 overflow-y-auto overflow-x-hidden py-3"
+              >
+                <div className="space-y-0 font-mono text-[13px] leading-6 text-[var(--text-primary)]">
+                  {outputLinesBySegment.map((lineSegs, lineIdx) => (
+                    <div key={lineIdx} className="flex items-start hover:bg-[var(--bg-elevated)]/35">
                       <span
-                        key={`${idx}-${seg.text}`}
-                        title={`${seg.ruleName} (${style.shortLabel})`}
-                        className={`animate-token-in inline-block ${style.tokenClass}`}
+                        aria-hidden="true"
+                        className="w-11 shrink-0 select-none border-r border-[var(--border-subtle)] pr-2.5 text-right text-[12px] leading-6 tabular-nums text-[var(--text-muted)]"
                       >
-                        {seg.text}
+                        {lineIdx + 1}
                       </span>
-                    );
-                  })}
-                </pre>
-              ) : (
-                <div className="flex h-full items-center justify-center">
-                  <p className="select-none text-xs text-[var(--text-muted)]/60">
-                    Sanitized output &amp; entity highlights will render here live
-                  </p>
+                      <div className="min-w-0 flex-1 px-3.5 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        {lineSegs.length === 0 ? (
+                          '\u00A0'
+                        ) : (
+                          lineSegs.map((seg, segIdx) => {
+                            if (seg.type === 'text') {
+                              return seg.text;
+                            }
+                            const style = CATEGORY_STYLES[seg.category];
+                            return (
+                              <span
+                                key={`${lineIdx}-${segIdx}-${seg.text}`}
+                                onClick={() => onTokenClick?.(seg.text)}
+                                title={`${seg.ruleName} (${style.shortLabel}) · Click to copy token`}
+                                className={`animate-token-in inline ${style.tokenClass}`}
+                              >
+                                {seg.text}
+                              </span>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              /* Unwrapped / Empty Highlighted View */
+              <>
+                <VirtualizedLineGutter
+                  ref={outputGutterRef}
+                  lineCount={outputLinesArray.length}
+                  scrollTop={outputScrollTop}
+                />
+                <div
+                  ref={outputScrollerRef}
+                  onScroll={(e) => handleOutputScroll(e.currentTarget)}
+                  className="precision-scroll h-full w-full flex-1 overflow-auto px-3.5 py-3 font-mono text-[13px] leading-6 text-[var(--text-primary)]"
+                >
+                  {output ? (
+                    <pre className="m-0 whitespace-pre font-mono text-[13px] leading-6">
+                      {segments.map((seg, idx) => {
+                        if (seg.type === 'text') {
+                          return seg.text;
+                        }
+                        const style = CATEGORY_STYLES[seg.category];
+                        return (
+                          <span
+                            key={`${idx}-${seg.text}`}
+                            onClick={() => onTokenClick?.(seg.text)}
+                            title={`${seg.ruleName} (${style.shortLabel}) · Click to copy token`}
+                            className={`animate-token-in inline ${style.tokenClass}`}
+                          >
+                            {seg.text}
+                          </span>
+                        );
+                      })}
+                    </pre>
+                  ) : (
+                    <div className="flex h-full items-center justify-center">
+                      <p className="select-none text-xs text-[var(--text-muted)]/60">
+                        Sanitized output &amp; entity highlights will render here live
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </>
+            )
           ) : (
-            <textarea
-              ref={outputRawRef}
-              value={output}
-              readOnly
-              onScroll={(e) => handleOutputScroll(e.currentTarget)}
-              spellCheck={false}
-              wrap="off"
-              aria-label="Sanitized plaintext output"
-              placeholder="Sanitized output will appear here instantly..."
-              className="precision-scroll h-full w-full flex-1 resize-none bg-transparent px-3.5 py-3 font-mono text-[13px] leading-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/55 focus:outline-none"
-            />
+            /* Raw Textarea View */
+            <>
+              <VirtualizedLineGutter
+                ref={outputGutterRef}
+                lineCount={outputLinesArray.length}
+                scrollTop={outputScrollTop}
+              />
+              <textarea
+                ref={outputRawRef}
+                value={output}
+                readOnly
+                onScroll={(e) => handleOutputScroll(e.currentTarget)}
+                spellCheck={false}
+                wrap={wordWrap ? 'soft' : 'off'}
+                aria-label="Sanitized plaintext output"
+                placeholder="Sanitized output will appear here instantly..."
+                className={`precision-scroll h-full w-full flex-1 resize-none bg-transparent px-3.5 py-3 font-mono text-[13px] leading-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/55 focus:outline-none ${
+                  wordWrap
+                    ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
+                    : 'whitespace-pre overflow-x-auto'
+                }`}
+              />
+            </>
           )}
         </div>
       </section>

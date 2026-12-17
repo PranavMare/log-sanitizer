@@ -23,6 +23,7 @@ import type {
   SanitizeResult,
 } from '@/lib/sanitizer/types';
 import { SanitizerWorkerClient, WORKER_THRESHOLD_BYTES } from '@/lib/worker/sanitizerClient';
+import { HeroHeader } from './HeroHeader';
 import { MappingDrawer } from './MappingDrawer';
 import { RestorePanel } from './RestorePanel';
 import { RulesSidebar } from './RulesSidebar';
@@ -250,6 +251,18 @@ export function SanitizerWorkspace() {
     }
   }, [result.output, showToast]);
 
+  const handleCopyToken = useCallback(
+    async (tokenText: string) => {
+      try {
+        await navigator.clipboard.writeText(tokenText);
+        showToast(`Copied ${tokenText}`);
+      } catch {
+        // Ignore clipboard block
+      }
+    },
+    [showToast]
+  );
+
   const handleDownload = useCallback(() => {
     if (!result.output) {
       return;
@@ -395,20 +408,22 @@ export function SanitizerWorkspace() {
     enabledRuleIds.length + customRules.filter((r) => r.enabled).length;
 
   return (
-    <div className="ambient-backdrop">
-      <div className="mx-auto max-w-[1640px] px-2.5 pb-4 pt-2.5 sm:px-5 sm:pb-6 sm:pt-3.5">
-        {/* Framed Workbench Container */}
-        <div className="workbench-frame relative flex h-[calc(100dvh-76px)] min-h-[580px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+    <div className="hero-grid-bg">
+      {/* Compact Top Product Intro & Description */}
+      <HeroHeader />
+
+      {/* Framed Interactive Workbench */}
+      <div className="mx-auto max-w-[1640px] px-2.5 pb-6 pt-1 sm:px-6 sm:pb-8">
+        <div className="workbench-frame animate-fade-up relative flex h-[680px] min-h-[560px] flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:h-[calc(100dvh-215px)]">
           {/* Unified Top Command Toolbar */}
           <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-4">
-            {/* Left: Rules Drawer Toggle + Sliding Mode Tabs + Mapping */}
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setSidebarOpen((prev) => !prev)}
                 title="Toggle Rules Sidebar (Ctrl/Cmd + B)"
                 aria-label="Toggle Rules Sidebar"
-                className={`hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all duration-150 active:scale-95 lg:inline-flex ${
+                className={`hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all duration-150 hover:-translate-y-px active:scale-95 lg:inline-flex ${
                   sidebarOpen
                     ? 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
@@ -471,7 +486,7 @@ export function SanitizerWorkspace() {
               <button
                 type="button"
                 onClick={() => setMappingDrawerOpen(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-all duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-all duration-150 hover:-translate-y-px hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] active:scale-95"
               >
                 <TableProperties className="h-3.5 w-3.5 text-amber-400" />
                 <span className="hidden sm:inline">Mapping</span>
@@ -481,7 +496,6 @@ export function SanitizerWorkspace() {
               </button>
             </div>
 
-            {/* Right: Presets + Clear All */}
             <div className="flex items-center gap-1.5">
               <div className="hidden items-center gap-1 md:flex">
                 <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">
@@ -495,13 +509,13 @@ export function SanitizerWorkspace() {
                       type="button"
                       onClick={() => handleSelectPreset(preset.id)}
                       title={preset.description}
-                      className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition-all duration-150 active:scale-95 ${
+                      className={`group inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition-all duration-150 hover:-translate-y-px active:scale-95 ${
                         isActive
-                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                          ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-600 shadow-[0_0_16px_-6px_rgba(16,185,129,0.6)] dark:text-emerald-300'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      <Sparkles className="h-3 w-3 text-amber-400" />
+                      <Sparkles className="h-3 w-3 text-amber-400 transition-transform duration-200 group-hover:rotate-12" />
                       <span>{preset.label}</span>
                     </button>
                   );
@@ -513,7 +527,7 @@ export function SanitizerWorkspace() {
                 onClick={handleClearAll}
                 disabled={!input && Object.keys(importedMapping).length === 0}
                 title="Clear all in-memory state (Ctrl/Cmd + K)"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-all duration-150 hover:border-rose-500/40 hover:text-rose-400 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-all duration-150 hover:-translate-y-px hover:border-rose-500/40 hover:text-rose-400 active:scale-95 disabled:pointer-events-none disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Clear</span>
@@ -521,7 +535,6 @@ export function SanitizerWorkspace() {
             </div>
           </div>
 
-          {/* Mobile / Tablet Pane Switcher (< 1024px) */}
           {workspaceTab === 'sanitize' && (
             <div className="flex shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 lg:hidden">
               <div className="grid w-full grid-cols-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-xs">
@@ -555,10 +568,8 @@ export function SanitizerWorkspace() {
             </div>
           )}
 
-          {/* Main Workbench Body */}
           {workspaceTab === 'sanitize' ? (
             <div className="flex min-h-0 flex-1 overflow-hidden">
-              {/* Smooth Collapsible Desktop Rules Sidebar */}
               <div
                 className={`hidden h-full shrink-0 overflow-hidden transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] lg:block ${
                   sidebarOpen ? 'w-[288px] opacity-100' : 'w-0 opacity-0'
@@ -579,7 +590,6 @@ export function SanitizerWorkspace() {
                 </div>
               </div>
 
-              {/* Mobile Rules View */}
               {mobileTab === 'rules' && (
                 <div className="h-full w-full lg:hidden">
                   <RulesSidebar
@@ -595,7 +605,6 @@ export function SanitizerWorkspace() {
                 </div>
               )}
 
-              {/* Dual-Pane Editor */}
               <div
                 className={`min-h-0 min-w-0 flex-1 flex-col ${
                   mobileTab === 'rules' ? 'hidden lg:flex' : 'flex'
@@ -619,6 +628,7 @@ export function SanitizerWorkspace() {
                   isProcessing={isProcessing}
                   progressLabel={progressLabel}
                   mobilePane={mobileTab === 'output' ? 'output' : 'input'}
+                  onTokenClick={(tok) => void handleCopyToken(tok)}
                 />
               </div>
             </div>
@@ -629,7 +639,6 @@ export function SanitizerWorkspace() {
             />
           )}
 
-          {/* Bottom Telemetry & Action Dock */}
           {workspaceTab === 'sanitize' && (
             <TelemetryBar
               stats={result.stats}
@@ -647,7 +656,6 @@ export function SanitizerWorkspace() {
         </div>
       </div>
 
-      {/* Mapping Drawer */}
       <MappingDrawer
         open={mappingDrawerOpen}
         onClose={() => setMappingDrawerOpen(false)}
@@ -662,12 +670,11 @@ export function SanitizerWorkspace() {
         }}
       />
 
-      {/* Animated Toast */}
       {toastMessage && (
         <div
           role="status"
           aria-live="polite"
-          className="animate-toast-in pointer-events-none fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] shadow-xl"
+          className="animate-toast-in pointer-events-none fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] shadow-2xl"
         >
           <CheckCircle2 className="h-4 w-4 text-emerald-500" />
           <span>{toastMessage}</span>

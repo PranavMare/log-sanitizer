@@ -5,18 +5,23 @@ import { forwardRef, useMemo } from 'react';
 interface VirtualizedLineGutterProps {
   lineCount: number;
   scrollTop: number;
+  lineHeights?: number[] | null;
   viewportHeight?: number;
 }
 
-const LINE_HEIGHT_PX = 24; // matches Tailwind leading-6 (1.5rem)
+const LINE_HEIGHT_PX = 24;
 const OVERSCAN_LINES = 25;
 
 export const VirtualizedLineGutter = forwardRef<HTMLDivElement, VirtualizedLineGutterProps>(
-  function VirtualizedLineGutter({ lineCount, scrollTop, viewportHeight = 900 }, ref) {
+  function VirtualizedLineGutter(
+    { lineCount, scrollTop, lineHeights = null, viewportHeight = 900 },
+    ref
+  ) {
     const safeLines = Math.max(1, lineCount);
+    const hasCustomHeights = Boolean(lineHeights && lineHeights.length === safeLines);
 
     const { startLine, endLine, topSpacer, bottomSpacer } = useMemo(() => {
-      if (safeLines <= 400) {
+      if (hasCustomHeights || safeLines <= 400) {
         return {
           startLine: 1,
           endLine: safeLines,
@@ -36,7 +41,7 @@ export const VirtualizedLineGutter = forwardRef<HTMLDivElement, VirtualizedLineG
         topSpacer: (start - 1) * LINE_HEIGHT_PX,
         bottomSpacer: Math.max(0, (safeLines - end) * LINE_HEIGHT_PX),
       };
-    }, [safeLines, scrollTop, viewportHeight]);
+    }, [hasCustomHeights, safeLines, scrollTop, viewportHeight]);
 
     const numbers = useMemo(() => {
       const list: number[] = [];
@@ -50,14 +55,17 @@ export const VirtualizedLineGutter = forwardRef<HTMLDivElement, VirtualizedLineG
       <div
         ref={ref}
         aria-hidden="true"
-        className="w-12 shrink-0 select-none overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-inset)] py-3 pr-2.5 text-right font-mono text-[12px] leading-6 tabular-nums text-[var(--text-muted)]"
+        className="w-11 shrink-0 select-none overflow-hidden border-r border-[var(--border-subtle)] bg-[var(--bg-inset)] py-3 pr-2.5 text-right font-mono text-[12px] leading-6 tabular-nums text-[var(--text-muted)]"
       >
         {topSpacer > 0 && <div style={{ height: topSpacer }} />}
-        {numbers.map((num) => (
-          <div key={num} className="h-6 leading-6">
-            {num}
-          </div>
-        ))}
+        {numbers.map((num) => {
+          const h = hasCustomHeights && lineHeights ? lineHeights[num - 1] : LINE_HEIGHT_PX;
+          return (
+            <div key={num} style={{ height: `${h}px` }} className="leading-6">
+              {num}
+            </div>
+          );
+        })}
         {bottomSpacer > 0 && <div style={{ height: bottomSpacer }} />}
       </div>
     );
