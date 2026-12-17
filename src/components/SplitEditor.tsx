@@ -322,7 +322,7 @@ export function SplitEditor({
         onDrop={handleDrop}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
-        className={`relative flex min-h-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] lg:border-b-0 lg:border-r ${
+        className={`relative flex min-h-0 min-w-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] lg:border-b-0 lg:border-r ${
           mobilePane === 'input' ? 'flex' : 'hidden lg:flex'
         }`}
         aria-label="Raw Input Pane"
@@ -523,7 +523,7 @@ export function SplitEditor({
 
       {/* RIGHT PANE: SANITIZED OUTPUT */}
       <section
-        className={`relative flex min-h-0 flex-col bg-[var(--bg-output)] ${
+        className={`relative flex min-h-0 min-w-0 flex-col bg-[var(--bg-output)] ${
           mobilePane === 'output' ? 'flex' : 'hidden lg:flex'
         }`}
         aria-label="Sanitized Output Pane"

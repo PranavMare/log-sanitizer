@@ -674,7 +674,7 @@ export function SanitizerWorkspace() {
         <div
           role="status"
           aria-live="polite"
-          className="animate-toast-in pointer-events-none fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] shadow-2xl"
+          className="animate-toast-in pointer-events-none fixed top-16 right-6 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] shadow-2xl"
         >
           <CheckCircle2 className="h-4 w-4 text-emerald-500" />
           <span>{toastMessage}</span>
