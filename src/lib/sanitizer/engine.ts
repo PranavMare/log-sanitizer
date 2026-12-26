@@ -15,7 +15,7 @@ import type {
   SanitizeOptions,
   SanitizeResult,
 } from './types';
-import { validateCustomRegex } from './validators';
+import { parseCustomRegexInput, validateCustomRegex } from './validators';
 
 interface CompiledCustomRule {
   rule: CustomRule;
@@ -42,7 +42,8 @@ function compileCustomRules(
     const flags = rule.caseSensitive ? 'g' : 'gi';
 
     if (rule.isRegex) {
-      const safety = validateCustomRegex(rule.pattern, flags);
+      const parsed = parseCustomRegexInput(rule.pattern, Boolean(rule.caseSensitive));
+      const safety = validateCustomRegex(rule.pattern, parsed.flags);
       if (!safety.safe) {
         warnings.push(
           `Skipped custom regex "${rule.label || rule.pattern}": ${safety.reason ?? 'Unsafe pattern'}`
@@ -53,7 +54,7 @@ function compileCustomRules(
         compiled.push({
           rule,
           tokenLabel,
-          regex: new RegExp(rule.pattern, flags),
+          regex: new RegExp(parsed.pattern, parsed.flags),
         });
       } catch (err) {
         warnings.push(
@@ -64,7 +65,7 @@ function compileCustomRules(
       compiled.push({
         rule,
         tokenLabel,
-        regex: new RegExp(escapeRegExp(rule.pattern), flags),
+        regex: new RegExp(escapeRegExp(rule.pattern.trim()), flags),
       });
     }
   }
@@ -91,7 +92,7 @@ function findCustomMatches(text: string, compiled: CompiledCustomRule[]): RawCan
         ruleName: item.rule.label.trim() || 'Custom Rule',
         category: 'custom',
         tokenLabel: item.tokenLabel,
-        priority: 150,
+        priority: 400,
       });
     }
   }
@@ -113,7 +114,27 @@ export function resolveOverlaps(candidates: RawCandidateMatch[]): RawCandidateMa
     return [];
   }
 
-  const sorted = [...candidates].sort((a, b) => {
+  // Keep enclosing built-in PII/Secret matches intact when a custom rule only matches
+  // a shorter substring inside them (e.g. keyword "acme" inside "alice@acme.io").
+  // Equal-length or larger custom rules keep priority 400 and override built-ins.
+  const builtinMatches = candidates.filter((c) => c.category !== 'custom');
+  const filtered =
+    builtinMatches.length === 0
+      ? candidates
+      : candidates.filter((cand) => {
+          if (cand.category !== 'custom') {
+            return true;
+          }
+          const candLen = cand.end - cand.start;
+          return !builtinMatches.some(
+            (b) =>
+              b.start <= cand.start &&
+              b.end >= cand.end &&
+              b.end - b.start > candLen
+          );
+        });
+
+  const sorted = [...filtered].sort((a, b) => {
     if (b.priority !== a.priority) {
       return b.priority - a.priority;
     }

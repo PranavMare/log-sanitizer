@@ -7,6 +7,7 @@ const WORKER_TIMEOUT_MS = 2000;
 
 export class SanitizerWorkerClient {
   private worker: Worker | null = null;
+  private workerUnavailable = false;
   private nextRequestId = 1;
   private pending = new Map<
     number,
@@ -44,7 +45,7 @@ export class SanitizerWorkerClient {
       this.worker.onerror = (err) => {
         for (const [, job] of this.pending) {
           clearTimeout(job.timer);
-          job.reject(new Error(err.message || 'Web Worker crashed.'));
+          job.reject(new Error(err.message || 'WORKER_LOAD_ERROR'));
         }
         this.pending.clear();
         this.terminateWorker();
@@ -69,6 +70,7 @@ export class SanitizerWorkerClient {
       (r) => r.enabled && r.isRegex && r.pattern.trim().length > 0
     );
     const shouldUseWorker =
+      !this.workerUnavailable &&
       typeof Worker !== 'undefined' &&
       (text.length >= WORKER_THRESHOLD_BYTES || hasActiveCustomRegex);
 
@@ -87,9 +89,9 @@ export class SanitizerWorkerClient {
     }
 
     const requestId = this.nextRequestId++;
-    const worker = this.ensureWorker();
 
     try {
+      const worker = this.ensureWorker();
       const result = await new Promise<SanitizeResult>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.pending.delete(requestId);
@@ -103,8 +105,11 @@ export class SanitizerWorkerClient {
 
       return { result, usedWorker: true };
     } catch (err) {
+      if (err instanceof Error && err.message === 'SUPERSEDED') {
+        throw err;
+      }
       if (err instanceof Error && err.message === 'WORKER_TIMEOUT' && hasActiveCustomRegex) {
-        // Fallback safely without custom regexes so the UI never freezes
+        // Halt runaway custom regexes so the UI never freezes
         const safeResult = sanitizeText(text, {
           ...options,
           customRules: options.customRules.map((r) => (r.isRegex ? { ...r, enabled: false } : r)),
@@ -114,7 +119,15 @@ export class SanitizerWorkerClient {
         );
         return { result: safeResult, usedWorker: true };
       }
-      throw err;
+
+      // Worker failed to load (e.g., offline uncached chunk or CSP restriction):
+      // fall back to main thread safely since validateCustomRegex already screens ReDoS.
+      this.workerUnavailable = true;
+      this.terminateWorker();
+      return {
+        result: sanitizeText(text, options),
+        usedWorker: false,
+      };
     }
   }
 }

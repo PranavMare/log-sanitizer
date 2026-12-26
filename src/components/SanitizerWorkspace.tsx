@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { sanitizeText } from '@/lib/sanitizer/engine';
+import { normalizeTokenLabel } from '@/lib/sanitizer/masking';
 import { SAMPLE_PRESETS } from '@/lib/sanitizer/presets';
 import { BUILTIN_RULES, DEFAULT_ENABLED_RULE_IDS } from '@/lib/sanitizer/rules';
 import type {
@@ -100,14 +101,23 @@ export function SanitizerWorkspace() {
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          const valid = parsed.filter(
-            (r): r is CustomRule =>
-              Boolean(r) &&
-              typeof r === 'object' &&
-              typeof r.id === 'string' &&
-              typeof r.pattern === 'string' &&
-              typeof r.label === 'string'
-          );
+          const valid = parsed
+            .filter(
+              (r): r is CustomRule =>
+                Boolean(r) &&
+                typeof r === 'object' &&
+                typeof r.id === 'string' &&
+                typeof r.pattern === 'string' &&
+                typeof r.label === 'string'
+            )
+            .map((r) => ({
+              id: r.id,
+              pattern: r.pattern,
+              label: normalizeTokenLabel(r.label),
+              isRegex: Boolean(r.isRegex),
+              caseSensitive: Boolean(r.caseSensitive),
+              enabled: r.enabled !== false,
+            }));
           setCustomRules(valid);
         }
       }
@@ -205,7 +215,13 @@ export function SanitizerWorkspace() {
         if (err instanceof Error && err.message === 'SUPERSEDED') {
           return;
         }
+        // Fallback to safe main-thread execution if worker fails unexpectedly
+        const fallback = sanitizeText(input, {
+          ...options,
+          customRules: options.customRules.map((r) => (r.isRegex ? { ...r, enabled: false } : r)),
+        });
         if (!cancelled) {
+          setResult(fallback);
           setIsProcessing(false);
           setProgressLabel(null);
         }
@@ -233,6 +249,14 @@ export function SanitizerWorkspace() {
     () => ({ ...importedMapping, ...result.mapping }),
     [importedMapping, result.mapping]
   );
+
+  const ruleHits = useMemo<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const item of result.stats.byRule) {
+      map[item.ruleId] = item.count;
+    }
+    return map;
+  }, [result.stats.byRule]);
 
   const handleCopy = useCallback(async () => {
     if (!result.output) {
@@ -376,6 +400,7 @@ export function SanitizerWorkspace() {
       persistCustomRules(next);
       return next;
     });
+    showToast(`Added custom rule [${newRule.label}]`);
   };
 
   const handleToggleCustomRule = (id: string) => {
@@ -577,10 +602,12 @@ export function SanitizerWorkspace() {
               >
                 <div className="h-full w-[288px]">
                   <RulesSidebar
+                    inputText={input}
                     enabledRuleIds={enabledRuleIds}
                     onToggleRule={handleToggleRule}
                     onToggleCategory={handleToggleCategory}
                     customRules={customRules}
+                    ruleHits={ruleHits}
                     onAddCustomRule={handleAddCustomRule}
                     onToggleCustomRule={handleToggleCustomRule}
                     onDeleteCustomRule={handleDeleteCustomRule}
@@ -593,10 +620,12 @@ export function SanitizerWorkspace() {
               {mobileTab === 'rules' && (
                 <div className="h-full w-full lg:hidden">
                   <RulesSidebar
+                    inputText={input}
                     enabledRuleIds={enabledRuleIds}
                     onToggleRule={handleToggleRule}
                     onToggleCategory={handleToggleCategory}
                     customRules={customRules}
+                    ruleHits={ruleHits}
                     onAddCustomRule={handleAddCustomRule}
                     onToggleCustomRule={handleToggleCustomRule}
                     onDeleteCustomRule={handleDeleteCustomRule}

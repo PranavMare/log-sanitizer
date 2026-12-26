@@ -293,6 +293,45 @@ describe('Custom RegEx ReDoS Protection', () => {
     expect(res.output).toContain('db=postgres://***:***@db.internal:5432/app');
   });
 
+  it('prioritizes custom rules over built-ins when matching equal or larger spans', () => {
+    const input = [
+      'user=alice.chen@acme-corp.io',
+      'session_id=sess_7f9c2a1b4e8d',
+      'Authorization: Bearer tok_live_9f8a7b6c5d4e3f2a1b0c',
+      'ip=10.24.18.92',
+    ].join('\n');
+
+    const res = runDefault(input, {
+      customRules: [
+        { id: 'c1', label: 'VIP_EMAIL', pattern: 'alice.chen@acme-corp.io', isRegex: false, enabled: true },
+        { id: 'c2', label: 'SESSION', pattern: 'sess_[a-f0-9]+', isRegex: true, enabled: true },
+        { id: 'c3', label: 'AUTH_HDR', pattern: 'Bearer tok_[a-z0-9_]+', isRegex: true, enabled: true },
+        { id: 'c4', label: 'PROD_IP', pattern: '10.24.18.92', isRegex: false, enabled: true },
+      ],
+    });
+
+    expect(res.output).toContain('user=[VIP_EMAIL_1]');
+    expect(res.output).toContain('session_id=[SESSION_1]');
+    expect(res.output).toContain('Authorization: [AUTH_HDR_1]');
+    expect(res.output).toContain('ip=[PROD_IP_1]');
+  });
+
+  it('supports JS /pattern/flags literals and bounded repetitions while blocking ReDoS', () => {
+    expect(validateCustomRegex('(\\d{1,3}\\.){3}\\d{1,3}').safe).toBe(true);
+    expect(validateCustomRegex('(a+){3}').safe).toBe(false);
+    expect(validateCustomRegex('/proj-\\d+/gi', 'gi').safe).toBe(true);
+
+    const res = runDefault('issue PROJ-4821 from host 172.16.10.5 path /api/v1/users', {
+      customRules: [
+        { id: 'lit', label: 'ISSUE', pattern: '/proj-\\d+/i', isRegex: true, enabled: true },
+        { id: 'bounded', label: 'CIDR_IP', pattern: '(\\d{1,3}\\.){3}\\d{1,3}', isRegex: true, enabled: true },
+        { id: 'path', label: 'ROUTE', pattern: '/api/v1/users', isRegex: true, enabled: true },
+      ],
+    });
+
+    expect(res.output).toBe('issue [ISSUE_1] from host [CIDR_IP_1] path [ROUTE_1]');
+  });
+
   it('processes a 250KB log payload rapidly with deterministic mapping', () => {
     const fakeStripe = ['sk', 'live', '51AbCdEfGhIjKlMnOpQrStUvWxYz'].join('_');
     const line = `2026-12-17T14:22:08Z INFO user=alice@corp.io ip=192.168.10.22 token=${fakeStripe}\n`;

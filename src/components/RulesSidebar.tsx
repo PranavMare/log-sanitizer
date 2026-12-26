@@ -1,25 +1,29 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronRight,
+  Info,
   Plus,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
+import { sanitizeText } from '@/lib/sanitizer/engine';
+import { normalizeTokenLabel } from '@/lib/sanitizer/masking';
 import { BUILTIN_RULES } from '@/lib/sanitizer/rules';
 import type { CustomRule, RuleCategory } from '@/lib/sanitizer/types';
-import { validateCustomRegex } from '@/lib/sanitizer/validators';
-import { normalizeTokenLabel } from '@/lib/sanitizer/masking';
+import { parseCustomRegexInput, validateCustomRegex } from '@/lib/sanitizer/validators';
 import { CATEGORY_STYLES } from './categoryTheme';
 
 interface RulesSidebarProps {
+  inputText: string;
   enabledRuleIds: string[];
   onToggleRule: (ruleId: string) => void;
   onToggleCategory: (category: Exclude<RuleCategory, 'custom'>, enabled: boolean) => void;
   customRules: CustomRule[];
+  ruleHits: Record<string, number>;
   onAddCustomRule: (rule: Omit<CustomRule, 'id'>) => void;
   onToggleCustomRule: (id: string) => void;
   onDeleteCustomRule: (id: string) => void;
@@ -34,11 +38,15 @@ const BUILTIN_CATEGORIES: Array<Exclude<RuleCategory, 'custom'>> = [
   'network',
 ];
 
+const DRAFT_PREVIEW_CHAR_LIMIT = 50_000;
+
 export function RulesSidebar({
+  inputText,
   enabledRuleIds,
   onToggleRule,
   onToggleCategory,
   customRules,
+  ruleHits,
   onAddCustomRule,
   onToggleCustomRule,
   onDeleteCustomRule,
@@ -60,10 +68,64 @@ export function RulesSidebar({
   const [caseSensitive, setCaseSensitive] = useState(false);
 
   const enabledSet = new Set(enabledRuleIds);
-  const regexValidation =
-    isRegex && pattern.trim().length > 0
-      ? validateCustomRegex(pattern, caseSensitive ? 'g' : 'gi')
-      : { safe: true };
+  const parsedRegex = useMemo(
+    () => (isRegex ? parseCustomRegexInput(pattern, caseSensitive) : null),
+    [isRegex, pattern, caseSensitive]
+  );
+
+  const regexValidation = useMemo(() => {
+    if (!isRegex || pattern.trim().length === 0) {
+      return { safe: true };
+    }
+    return validateCustomRegex(pattern, parsedRegex?.flags ?? (caseSensitive ? 'g' : 'gi'));
+  }, [isRegex, pattern, parsedRegex, caseSensitive]);
+
+  const draftPreview = useMemo(() => {
+    const trimmed = pattern.trim();
+    if (!trimmed || !inputText || inputText.length > DRAFT_PREVIEW_CHAR_LIMIT) {
+      return null;
+    }
+    if (isRegex && !regexValidation.safe) {
+      return null;
+    }
+
+    const previewRule: CustomRule = {
+      id: '__draft_preview__',
+      pattern: trimmed,
+      label: normalizeTokenLabel(label || 'CUSTOM'),
+      isRegex,
+      caseSensitive,
+      enabled: true,
+    };
+
+    const withBuiltins = sanitizeText(inputText, {
+      mode: 'deterministic',
+      enabledRuleIds,
+      customRules: [previewRule],
+      jsonAware: true,
+      jsonFormat: 'preserve',
+    });
+
+    const appliedHits =
+      withBuiltins.stats.byRule.find((r) => r.ruleId === 'custom:__draft_preview__')?.count ?? 0;
+
+    if (appliedHits > 0) {
+      return { appliedHits, rawHits: appliedHits };
+    }
+
+    const standalone = sanitizeText(inputText, {
+      mode: 'deterministic',
+      enabledRuleIds: [],
+      customRules: [previewRule],
+      jsonAware: true,
+      jsonFormat: 'preserve',
+    });
+
+    const rawHits =
+      standalone.stats.byRule.find((r) => r.ruleId === 'custom:__draft_preview__')?.count ?? 0;
+
+    return { appliedHits: 0, rawHits };
+  }, [pattern, label, isRegex, caseSensitive, inputText, enabledRuleIds, regexValidation.safe]);
 
   const toggleExpand = (cat: RuleCategory) => {
     setExpandedCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
@@ -87,6 +149,13 @@ export function RulesSidebar({
     });
     setPattern('');
     setLabel('');
+  };
+
+  const handleStripWrappingSlashes = () => {
+    const trimmed = pattern.trim();
+    if (trimmed.startsWith('/') && trimmed.endsWith('/') && trimmed.length > 2) {
+      setPattern(trimmed.slice(1, -1));
+    }
   };
 
   const activeBuiltinCount = enabledRuleIds.length;
@@ -384,59 +453,118 @@ export function RulesSidebar({
                       <span>{regexValidation.reason}</span>
                     </div>
                   )}
+
+                  {/* Slash-wrapped literal tip when no flags are provided */}
+                  {isRegex &&
+                    parsedRegex?.isSlashLiteral &&
+                    !parsedRegex.hasTrailingFlags &&
+                    regexValidation.safe && (
+                      <div className="animate-fade-in flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                        <span>Pattern has wrapping /slashes/</span>
+                        <button
+                          type="button"
+                          onClick={handleStripWrappingSlashes}
+                          className="shrink-0 font-semibold underline hover:no-underline"
+                        >
+                          Strip slashes
+                        </button>
+                      </div>
+                    )}
+
+                  {/* Live Draft Match Preview before clicking + Add */}
+                  {pattern.trim() && (!isRegex || regexValidation.safe) && draftPreview && (
+                    <div
+                      className={`animate-fade-in flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                        draftPreview.appliedHits > 0
+                          ? 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      {draftPreview.appliedHits > 0 ? (
+                        <span>
+                          <strong>
+                            {draftPreview.appliedHits}{' '}
+                            {draftPreview.appliedHits === 1 ? 'match' : 'matches'}
+                          </strong>{' '}
+                          found · Press Enter or click <strong>+ Add</strong>
+                        </span>
+                      ) : draftPreview.rawHits > 0 ? (
+                        <span>
+                          Covered inside a longer built-in match (e.g. Email or DB URI).
+                        </span>
+                      ) : (
+                        <span>0 matches in current input.</span>
+                      )}
+                    </div>
+                  )}
                 </form>
 
                 {customRules.length > 0 ? (
                   <div className="space-y-1.5">
-                    {customRules.map((rule) => (
-                      <div
-                        key={rule.id}
-                        className="animate-fade-in flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-violet-700 dark:text-violet-300">
-                              [{rule.label}]
-                            </span>
-                            <span className="text-[10px] text-[var(--text-muted)]">
-                              {rule.isRegex ? 'RegEx' : 'Text'}
-                            </span>
+                    {customRules.map((rule) => {
+                      const hits = ruleHits[`custom:${rule.id}`] ?? 0;
+                      return (
+                        <div
+                          key={rule.id}
+                          className="animate-fade-in flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-violet-700 dark:text-violet-300">
+                                [{rule.label}]
+                              </span>
+                              <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
+                                {rule.isRegex ? 'RegEx' : 'Text'}
+                              </span>
+                              {rule.enabled && inputText && (
+                                <span
+                                  className={`ml-auto shrink-0 whitespace-nowrap rounded px-1.5 py-0.2 font-mono text-[10px] tabular-nums ${
+                                    hits > 0
+                                      ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300'
+                                      : 'text-[var(--text-muted)]'
+                                  }`}
+                                >
+                                  {hits} {hits === 1 ? 'hit' : 'hits'}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-primary)]">
+                              {rule.pattern}
+                            </p>
                           </div>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-primary)]">
-                            {rule.pattern}
-                          </p>
-                        </div>
 
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={rule.enabled}
-                            aria-label={`Toggle custom rule ${rule.label}`}
-                            onClick={() => onToggleCustomRule(rule.id)}
-                            className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ${
-                              rule.enabled
-                                ? 'bg-violet-500'
-                                : 'bg-zinc-500/35 dark:bg-zinc-700'
-                            }`}
-                          >
-                            <span
-                              className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
-                                rule.enabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={rule.enabled}
+                              aria-label={`Toggle custom rule ${rule.label}`}
+                              onClick={() => onToggleCustomRule(rule.id)}
+                              className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ${
+                                rule.enabled
+                                  ? 'bg-violet-500'
+                                  : 'bg-zinc-500/35 dark:bg-zinc-700'
                               }`}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteCustomRule(rule.id)}
-                            aria-label={`Delete custom rule ${rule.label}`}
-                            className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-rose-500/15 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                                  rule.enabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCustomRule(rule.id)}
+                              aria-label={`Delete custom rule ${rule.label}`}
+                              className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-rose-500/15 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     <div className="flex items-center justify-between pt-1">
                       <span className="text-[10px] text-[var(--text-muted)]">

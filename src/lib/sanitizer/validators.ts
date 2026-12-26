@@ -470,6 +470,54 @@ export function isValidIpv6(raw: string): boolean {
   return groups.every(validateGroup);
 }
 
+export interface ParsedCustomRegex {
+  pattern: string;
+  flags: string;
+  isSlashLiteral: boolean;
+  hasTrailingFlags: boolean;
+}
+
+/**
+ * Normalizes custom regex input, unwrapping JS-style /pattern/flags literals
+ * (e.g. /PROJ-\d+/gi) while preserving raw path patterns like /api/v1/users.
+ */
+export function parseCustomRegexInput(
+  rawPattern: string,
+  caseSensitive = false
+): ParsedCustomRegex {
+  const trimmed = rawPattern.trim();
+  const literalWithFlags = /^\/((?:[^/\\]|\\.|\[(?:[^\]\\]|\\.)*\])+)\/([gimsuy]+)$/.exec(
+    trimmed
+  );
+  if (literalWithFlags) {
+    const body = literalWithFlags[1];
+    const explicitFlags = literalWithFlags[2].replace(/y/g, '');
+    const flagSet = new Set<string>(['g']);
+    for (const ch of explicitFlags) {
+      if ('gimsu'.includes(ch)) {
+        flagSet.add(ch);
+      }
+    }
+    if (!caseSensitive) {
+      flagSet.add('i');
+    }
+    return {
+      pattern: body,
+      flags: Array.from(flagSet).join(''),
+      isSlashLiteral: true,
+      hasTrailingFlags: true,
+    };
+  }
+
+  const slashWrappedOnly = /^\/((?:[^/\\]|\\.|\[(?:[^\]\\]|\\.)*\])+)\/$/.test(trimmed);
+  return {
+    pattern: trimmed,
+    flags: caseSensitive ? 'g' : 'gi',
+    isSlashLiteral: slashWrappedOnly,
+    hasTrailingFlags: false,
+  };
+}
+
 /**
  * Static ReDoS safety analyzer for user-supplied custom regular expressions.
  * Detects syntax errors and catastrophic backtracking patterns (nested quantifiers,
@@ -483,16 +531,19 @@ export function validateCustomRegex(pattern: string, flags = 'g'): RegexSafetyRe
     return { safe: false, reason: 'Pattern exceeds 500 character limit.' };
   }
 
-  const cleanFlags = Array.from(new Set(flags.split(''))).join('');
+  const parsed = parseCustomRegexInput(pattern, !flags.includes('i'));
+  const body = parsed.pattern;
+
+  const cleanFlags = Array.from(new Set(parsed.flags.split(''))).join('');
   if (/[^gimsuy]/.test(cleanFlags)) {
     return { safe: false, reason: 'Unsupported RegExp flags.' };
   }
 
   try {
-    const testRe = new RegExp(pattern, cleanFlags);
+    const testRe = new RegExp(body, cleanFlags);
     // Reject patterns that match the empty string (e.g. ".*", "a*")
     const nonGlobalFlags = cleanFlags.replace(/g/g, '');
-    if (new RegExp(`^(?:${pattern})$`, nonGlobalFlags).test('')) {
+    if (new RegExp(`^(?:${body})$`, nonGlobalFlags).test('')) {
       return {
         safe: false,
         reason: 'Pattern matches empty strings; make it require at least one character.',
@@ -508,13 +559,15 @@ export function validateCustomRegex(pattern: string, flags = 'g'): RegexSafetyRe
 
   // Strip escaped characters and character classes to inspect group/quantifier nesting cleanly
   let depth = 0;
-  const groupHasQuantifier: boolean[] = [false];
+  const groupHasAnyQuantifier: boolean[] = [false];
+  const groupHasUnboundedQuantifier: boolean[] = [false];
   let inCharClass = false;
   let lastTokenWasGroupEnd = false;
-  let lastClosedGroupHadQuantifier = false;
+  let lastClosedHadAnyQ = false;
+  let lastClosedHadUnboundedQ = false;
 
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
 
     if (ch === '\\') {
       lastTokenWasGroupEnd = false;
@@ -541,48 +594,72 @@ export function validateCustomRegex(pattern: string, flags = 'g'): RegexSafetyRe
       if (depth > 10) {
         return { safe: false, reason: 'Group nesting too deep (max 10).' };
       }
-      groupHasQuantifier[depth] = false;
+      groupHasAnyQuantifier[depth] = false;
+      groupHasUnboundedQuantifier[depth] = false;
       lastTokenWasGroupEnd = false;
       continue;
     }
 
     if (ch === ')') {
-      const innerHasQ = groupHasQuantifier[depth] ?? false;
+      const innerAny = groupHasAnyQuantifier[depth] ?? false;
+      const innerUnbounded = groupHasUnboundedQuantifier[depth] ?? false;
       depth = Math.max(0, depth - 1);
-      if (innerHasQ && depth > 0) {
-        groupHasQuantifier[depth] = true;
+      if (innerAny && depth > 0) {
+        groupHasAnyQuantifier[depth] = true;
+      }
+      if (innerUnbounded && depth > 0) {
+        groupHasUnboundedQuantifier[depth] = true;
       }
       lastTokenWasGroupEnd = true;
-      lastClosedGroupHadQuantifier = innerHasQ;
+      lastClosedHadAnyQ = innerAny;
+      lastClosedHadUnboundedQ = innerUnbounded;
       continue;
     }
 
     const isQuantifierStart = ch === '+' || ch === '*' || ch === '{';
     if (isQuantifierStart) {
-      // Check quantified braces {m,n} vs literal '{'
       let isActualQuantifier = ch === '+' || ch === '*';
+      let isUnbounded = ch === '+' || ch === '*';
+      let isSmallFixedRepeat = false;
+
       if (ch === '{') {
-        const rest = pattern.slice(i);
-        const braceMatch = /^\{\d+(?:,\d*)?\}/.exec(rest);
+        const rest = body.slice(i);
+        const braceMatch = /^\{(\d+)(?:,(\d*))?\}/.exec(rest);
         if (braceMatch) {
           isActualQuantifier = true;
+          const minVal = Number(braceMatch[1]);
+          const maxPart = braceMatch[2];
+          if (maxPart === undefined) {
+            isUnbounded = false;
+            isSmallFixedRepeat = minVal <= 6;
+          } else if (maxPart === '') {
+            isUnbounded = true;
+          } else {
+            const maxVal = Number(maxPart);
+            isUnbounded = maxVal - minVal > 10;
+          }
           i += braceMatch[0].length - 1;
         }
       }
 
       if (isActualQuantifier) {
-        if (lastTokenWasGroupEnd && lastClosedGroupHadQuantifier) {
-          return {
-            safe: false,
-            reason:
-              'Potential ReDoS risk: nested quantifiers inside a repeated group (e.g. (a+)+).',
-          };
+        if (lastTokenWasGroupEnd) {
+          if (lastClosedHadUnboundedQ || (lastClosedHadAnyQ && !isSmallFixedRepeat)) {
+            return {
+              safe: false,
+              reason:
+                'Potential ReDoS risk: nested quantifiers inside a repeated group (e.g. (a+)+).',
+            };
+          }
         }
         if (depth > 0) {
-          groupHasQuantifier[depth] = true;
+          groupHasAnyQuantifier[depth] = true;
+          if (isUnbounded) {
+            groupHasUnboundedQuantifier[depth] = true;
+          }
         }
         // Skip optional lazy '?'
-        if (pattern[i + 1] === '?') {
+        if (body[i + 1] === '?') {
           i++;
         }
       }
@@ -594,13 +671,12 @@ export function validateCustomRegex(pattern: string, flags = 'g'): RegexSafetyRe
   }
 
   // Catch classic overlapping alternation inside repeated group: (a|a)+, (\w|a)*, (.|\s)+
-  if (/\((?:\?:)?[^()]*\|[^()]*\)\s*[+*]/.test(pattern)) {
-    // Allow obviously disjoint short literals like (foo|bar)+; flag wildcard/class alternations
+  if (/\((?:\?:)?[^()]*\|[^()]*\)\s*[+*]/.test(body)) {
     const altGroupRegex = /\((?:\?:)?([^()]*\|[^()]*)\)\s*(?:[+*]|\{\d+,\})/g;
     let m: RegExpExecArray | null;
-    while ((m = altGroupRegex.exec(pattern)) !== null) {
-      const body = m[1];
-      if (/[.*+\\[\]]/.test(body)) {
+    while ((m = altGroupRegex.exec(body)) !== null) {
+      const altBody = m[1];
+      if (/[.*+\\[\]]/.test(altBody)) {
         return {
           safe: false,
           reason:
