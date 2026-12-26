@@ -25,6 +25,7 @@ LogSanitizer is a standalone, zero-friction developer web application for scrubb
 - [Performance & Web Worker Architecture](#performance--web-worker-architecture)
 - [UI & Keyboard Shortcuts](#ui--keyboard-shortcuts)
 - [Getting Started](#getting-started)
+- [Deploy on Vercel](#deploy-on-vercel)
 - [Project Structure](#project-structure)
 - [Testing](#testing)
 - [Author](#author)
@@ -235,6 +236,23 @@ npm run start
 
 ---
 
+## Deploy on Vercel
+
+LogSanitizer requires **no environment variables, no database, and no external API keys**. Vercel auto-detects Next.js (`next build`) and enforces all security/CSP headers configured in [`next.config.ts`](next.config.ts).
+
+### Option 1: Vercel Dashboard (Recommended)
+1. Push your branch to GitHub (`https://github.com/PranavMare/log-sanitizer.git`).
+2. Import the repository in [Vercel](https://vercel.com/new) with **Framework Preset: Next.js** and default build/output settings (`npm run build`).
+3. Deploy — `metadataBase`, `robots.txt`, and `sitemap.xml` automatically resolve from Vercel's built-in `VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL` system environment variables (or set optional `NEXT_PUBLIC_SITE_URL` if using a custom canonical domain).
+
+### Option 2: Vercel CLI
+```bash
+npm i -g vercel
+vercel --prod
+```
+
+---
+
 ## Project Structure
 
 ```text
@@ -246,8 +264,10 @@ log-sanitizer/
 ├── src/
 │   ├── app/
 │   │   ├── globals.css             # Theme tokens, grid backdrop, accordions & animations
-│   │   ├── layout.tsx              # Self-hosted Inter & JetBrains Mono, theme bootstrap, SW registration
+│   │   ├── layout.tsx              # Self-hosted Inter & JetBrains Mono, metadataBase, SW registration
 │   │   ├── page.tsx                # Main workbench page
+│   │   ├── robots.ts               # Dynamic robots.txt metadata route
+│   │   ├── sitemap.ts              # Dynamic sitemap.xml metadata route
 │   │   └── privacy/page.tsx        # Zero-network CSP & DevTools self-audit guide
 │   ├── components/
 │   │   ├── categoryTheme.ts        # Semantic badge & token color styles (PII, Secrets, Network, Custom)

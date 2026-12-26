@@ -1,4 +1,4 @@
-const CACHE_NAME = 'logsanitizer-offline-v1';
+const CACHE_NAME = 'logsanitizer-offline-v2';
 const CORE_SHELL_URLS = ['/', '/privacy', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -82,6 +82,19 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('/')))
+      .catch(() =>
+        caches
+          .match(request)
+          .then(
+            (cached) =>
+              cached ||
+              caches.match('/') ||
+              new Response('Offline — open the app once while online to cache assets.', {
+                status: 503,
+                statusText: 'Service Unavailable',
+                headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+              })
+          )
+      )
   );
 });
